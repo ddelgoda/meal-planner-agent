@@ -2,6 +2,8 @@
 
 The dietitian's guidance (`Weekly_Food_Formula_v1.pdf`) is indexed in Azure AI Search, so the agent can ground its explanations in the guidance.
 
+The agent reads the index through the Azure AI Search connector's read-only action **Search vectors with natural language**, added as the tool "Search dietitian guidance" (vector field `text_vector`, k = 3). Copilot Studio's Knowledge picker did not offer Azure AI Search in this layout. Embeddings use text-embedding-3-small in a Foundry project. Keys were used in this single-user dev tenant; production would use managed identity and Key Vault (DEC-50).
+
 ## Service
 
 | Setting | Value |
