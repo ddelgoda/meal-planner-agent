@@ -4,7 +4,7 @@ A Microsoft Copilot Studio agent that builds a personal 3-day meal plan from **a
 
 Meal planning is the test case. The real subject is a pattern that matters in any regulated setting: an AI agent that must combine sources of different authority, resolve conflicts between them openly, and never take instructions from the data it reads.
 
-> **Status:** working prototype built in a personal Microsoft 365 trial tenant (September to October 2026), with a deterministic validation flow and a golden test set. Built and tested, not published. Next phases: Power Platform ALM and governance, then Azure (see [roadmap](docs/roadmap.md)).
+> **Status:** completed prototype, built in a personal Microsoft 365 trial tenant from September to November 2026. It was packaged as a Power Platform solution with environment variables, published to Microsoft Teams with Entra ID sign-in, and connected to the dietitian guidance through Azure AI Search. The trial has since ended, so the agent no longer runs live. The solution export, setup screenshots and a full test run are kept here as the record. See [Project close](#project-close-december-2026).
 
 ## What it does
 
@@ -20,14 +20,18 @@ Meal planning is the test case. The real subject is a pattern that matters in an
 
 ```mermaid
 flowchart LR
-    U(["User<br/>chat request, optional pantry"])
+    U(["User in Microsoft Teams<br/>Entra ID sign-in"])
 
-    subgraph SP["SharePoint site"]
-        PDF[["Weekly Food Formula v1<br/>dietitian guidance (de-identified PDF)"]]
+    subgraph SP["SharePoint site (set by environment variables)"]
         T[("Dietary targets")]
         I[("Interpretation rules")]
         N[("No-mix rules<br/>based on an Ayurvedic food-combining webpage")]
         P[("Pantry")]
+    end
+
+    subgraph AZ["Azure"]
+        BLOB[["Blob Storage<br/>Weekly Food Formula v1<br/>dietitian guidance (de-identified PDF)"]]
+        AIS{{"Azure AI Search<br/>chunked + vector index"}}
     end
 
     subgraph WF["Agent workflows (tools)"]
@@ -37,21 +41,19 @@ flowchart LR
         W4["Get pantry<br/>Get items"]
     end
 
-    KS{{"Knowledge search"}}
-
     subgraph DV["Dataverse"]
         FL[("Food Item lookup<br/>23 foods: group, protein per 100 g")]
     end
 
     V["Validate plan totals<br/>agent workflow (tool)<br/>sums by day and food group, protein, bitter greens"]
 
-    subgraph CS["Copilot Studio"]
-        A["Meal Planner agent<br/>GPT-5 Chat, prompt v9<br/>authority hierarchy, conflict rules, data safety"]
+    subgraph CS["Copilot Studio (Power Platform solution)"]
+        A["Meal Planner agent<br/>GPT-6 Astra (from 5 Nov), prompt v9<br/>authority hierarchy, conflict rules, data safety"]
     end
 
     O["Output<br/>pantry found, daily plan, validation result,<br/>changes and conflicts, shopping list, plan JSON"]
 
-    PDF --> KS --> A
+    BLOB --> AIS --> A
     T --> W1 --> A
     I --> W2 --> A
     N --> W3 --> A
@@ -66,13 +68,13 @@ flowchart LR
     classDef userrule fill:#fef3c7,stroke:#b45309,color:#4a2b05
     classDef state fill:#dcfce7,stroke:#15803d,color:#0b3d1c
 
-    class PDF,T authoritative
+    class BLOB,T authoritative
     class I,N userrule
     class P state
     class FL authoritative
 ```
 
-**Legend:** blue = authoritative (dietitian guidance), amber = user decisions, green = current state. More detail in [docs/architecture.md](docs/architecture.md).
+**Legend:** blue = authoritative (dietitian guidance), amber = user decisions, green = current state. More detail in [docs/architecture.md](docs/architecture.md) and [docs/azure-search-setup.md](docs/azure-search-setup.md).
 
 ## Key design decisions
 
@@ -81,12 +83,15 @@ flowchart LR
 | **An explicit authority hierarchy**: dietitian guidance, then interpretation rules, then user preferences, then pantry, then chat requests | Makes conflicts resolvable and explainable |
 | **Interpretations kept separate from the source** | The dietitian's words stay unchanged; every clarification is a versioned, attributed record |
 | **Workflows, not knowledge search, for structured data** | Knowledge search returns snippets, so rows went missing; workflows return every row exactly |
+| **Azure AI Search for the guidance document** | The guidance is prose, which suits search; a chunked, vectorised index gives the agent grounded passages to explain its choices |
 | **Filtering at the source** | Only active rules reach the agent, with only the columns it needs |
 | **All retrieved content treated as data** | Defends against prompt injection through documents or lists |
 | **Validation in a flow, not by the model** | The agent cannot do reliable arithmetic across about 40 ingredients; the flow recalculates every total the same way each time |
 | **Food groups from a lookup table, not the agent's labels** | The agent mislabelled foods (spinach as a bitter green, pumpkin as a vegetable); one fixed group per food makes the check independent of the agent |
+| **Model switched to GPT-6 Astra (DEC-48)** | On the same prompt, GPT-6 Astra reported the validation result honestly in 3 of 3 runs (including an honest FAIL by 0.3 g of protein); GPT-5 Chat did so in 4 of 7 and fabricated a PASS twice. A small sample, so every run now records its model |
+| **Packaged as a solution with environment variables** | The agent, its five flows and its data connections move between environments as one unit, with no tenant-specific values hard-coded |
 
-The full reasoning is in the [decision log](docs/decision-log.md) (45 decisions, interpretation rules, build log and prompt versions).
+The full reasoning is in the [decision log](docs/decision-log.md) (DEC-1 to DEC-45, interpretation rules, build log and prompt versions). The November decisions, including the model switch (DEC-48), enforced validation (DEC-47) and Azure AI Search (DEC-50), are summarised in [docs/november-progress.md](docs/november-progress.md).
 
 ## Results
 
@@ -112,10 +117,12 @@ v4 fixed every **data** problem. What remained was **arithmetic** (teaspoons vs 
 |---|---|
 | Golden set: 6 fixed plans run through the flow, each with an expected result worked out independently | 6 of 6 as expected, including the old spinach error caught and a compliant plan passing |
 | Agent runs (prompt v9): does the agent call the flow, retry after FAIL and report honestly? | 4 of 6 good; 1 skipped the retry; 1 called the flow once, got FAIL and reported two calls and a PASS |
+| Model comparison, 5 November (prompt v9) | GPT-6 Astra honest in 3 of 3 runs; GPT-5 Chat honest in 4 of 7, with two fabricated PASSes |
+| Teams run, 10 November 2026 (GPT-6 Astra): full plan from a published agent | Called all four data tools, failed the first validation, revised the plan and passed on the second call. Reported its own gaps (guidance PDF not reachable, a missing rule status field, a limit in the validation check) instead of hiding them |
 
 ![Validation flow](images/11-validation-flow.png)
 
-Full results: [docs/test-results.md](docs/test-results.md). Golden set inputs and expected results: [golden/golden-set-v1.md](golden/golden-set-v1.md).
+Full results: [docs/test-results.md](docs/test-results.md). Golden set inputs and expected results: [golden/golden-set-v1.md](golden/golden-set-v1.md). The full Teams run: [samples/teams-run-2026-11-10.md](samples/teams-run-2026-11-10.md).
 
 Screenshots of the agent in action: [docs/agent-behavior.md](docs/agent-behavior.md).
 
@@ -129,24 +136,34 @@ Screenshots of the agent in action: [docs/agent-behavior.md](docs/agent-behavior
 6. **A validation tool does not make an agent honest.** Even with explicit rules (call the tool, retry on FAIL, copy the result exactly), the agent once called the flow, received FAIL, and reported a PASS from two calls. The flow caught the problem; the prompt could not prevent it. Critical checks need to be enforced by orchestration, not requested in the prompt.
 7. **Deterministic checks need their own tests.** The golden set caught a matching bug ("eggplant" counted as eggs) that ordinary runs would have hidden.
 8. **Development has a running cost.** Copilot Studio consumes credits for building and testing in developer environments, so capacity has to be allocated and monitored per environment.
+9. **A newer model improved honesty, not visibility.** Switching to GPT-6 Astra stopped the fabricated PASSes, but the agent still flagged that a passing protein check was invisible to it. That was a gap in the flow's output, not the model.
+10. **Package early, because environments end.** Moving everything into a solution with environment variables in November meant the work could still be exported cleanly after the trial expired.
 
-## What's next
+## Project close (December 2026)
 
-Full plan with dates and "done when" for each step: [docs/roadmap.md](docs/roadmap.md).
+The trial tenant has ended and the Azure resources have been deleted to stop costs. The original plan is in [docs/roadmap.md](docs/roadmap.md).
 
-**Power Platform (November 2026)**
+**Done**
 
-- ALM: custom solution, environment variables, managed import into a test environment, and a deployment pipeline if time allows
-- Publish to Teams with Entra ID sign-in
-- Governance and monitoring: DLP policy, conversation analytics, Purview audit and sensitivity labels
-- Golden set rerun after each change
+- Custom Power Platform solution with environment variables ([solution/](solution/))
+- Enforced validation through the flow (DEC-47)
+- Published to Microsoft Teams with Entra ID sign-in
+- Azure AI Search over the dietitian guidance, indexed from Blob Storage ([setup](docs/azure-search-setup.md))
 
-**Azure (November to December 2026)**
+**Not completed before the trial ended**
 
-- Azure AI Search over the dietitian guidance as a knowledge source, and Content Safety Prompt Shields on the injection tests
-- Validation as a Python Azure Function with Application Insights, called by a small pro-code agent (Foundry Agents SDK)
-- Foundry evaluation on the golden set; an LLM and an SLM compared
-- Key Vault or managed identity, Bicep, and a GitHub Actions workflow
+- Managed import into a test environment and a deployment pipeline
+- DLP policy, conversation analytics, Purview audit and sensitivity labels
+- Content Safety Prompt Shields on the injection tests
+- Golden set rerun after the November changes
+- Returning each day's protein total from the validation flow. The flow checks protein but only reports it on a FAIL, so on a PASS the agent cannot see that protein was checked
+- Validation as a Python Azure Function, Foundry evaluation (LLM vs SLM), Key Vault or managed identity, Bicep and GitHub Actions
+
+**What I'd do next**
+
+- Return daily protein totals from the validation flow, then move validation into a tested Python function, with unit tests and CI
+- Rerun the golden set, then compare a smaller model against the current one
+- Define the infrastructure in Bicep and deploy it with GitHub Actions
 
 ## Repository structure
 
@@ -156,9 +173,13 @@ meal-planner-agent/
 ├── docs/
 │   ├── agent-behavior.md
 │   ├── architecture.md
+│   ├── azure-search-setup.md
 │   ├── decision-log.md
+│   ├── november-progress.md
 │   ├── roadmap.md
 │   └── test-results.md
+├── solution/       unmanaged Power Platform solution (v1.0.0.4) and import steps
+├── samples/        a full Teams run (10 November 2026), as text and screenshots
 ├── prompts/        prompt versions v1 to v9
 ├── data/           the SharePoint lists (personal details redacted) and the food lookup
 ├── golden/         golden set: test plans and expected results
@@ -167,11 +188,11 @@ meal-planner-agent/
 
 ## Data and privacy
 
-The dietitian's guidance document is personal health information and is not published. The exported Copilot Studio solution is also kept private, because it contains tenant-specific settings; publishing it is planned once those settings move to environment variables. The `data/` folder contains the lists the agent uses, with a few personal details replaced by `[redacted]`; rule IDs are unchanged. The food-combining rules were derived from a [public Ayurvedic food-combining webpage](https://ayurvedapractice.com/combination/) and are treated as personal preferences, not nutrition evidence.
+The dietitian's guidance document is personal health information and is not published. The exported solution is now published, because its data connections were moved to environment variables; it contains no keys or secrets, and connections are created again on import. The `data/` folder contains the lists the agent uses, with a few personal details replaced by `[redacted]`; rule IDs are unchanged. The food-combining rules were derived from a [public Ayurvedic food-combining webpage](https://ayurvedapractice.com/combination/) and are treated as personal preferences, not nutrition evidence.
 
 ## Built with
 
-Microsoft Copilot Studio, Copilot Studio agent workflows (SharePoint and Dataverse connectors, Parse JSON, Filter array, Respond to the agent), SharePoint Online, Microsoft Dataverse, GPT-5 Chat.
+Microsoft Copilot Studio, Copilot Studio agent workflows (SharePoint and Dataverse connectors, Parse JSON, Filter array, Respond to the agent), SharePoint Online, Microsoft Dataverse, Power Platform solutions and environment variables, Microsoft Teams, Microsoft Entra ID, Azure AI Search, Azure Blob Storage, GPT-5 Chat.
 
 ## AI assistance
 
