@@ -1,6 +1,6 @@
 # Meal Planner Agent – Decision Log
 
-Sep 28, 2026 · @Dil
+Sep 28, 2026 · @Dil · Updated 7 Dec 2026 (DEC-46 to DEC-50, November build log)
 
 ## Purpose
 
@@ -66,6 +66,11 @@ Each source keeps its own authority and provenance, and derived rules link back 
 | DEC-43 | Frequently edited settings (targets, interpretation rules, no-mix rules, pantry) stay in SharePoint lists; typed reference data (the Food lookup) lives in Dataverse | SharePoint lists are easy to edit day to day; Dataverse gives typed columns and moves with the solution |
 | DEC-44 | Open: how pumpkin counts against the complex carbohydrate target | The 100–130 g range was converted from raw rice, so counting pumpkin gram for gram makes the target almost impossible to meet. Options: a separate pumpkin allowance, counting in servings, or keeping it strict and documenting the limitation |
 | DEC-45 | The dev → test pipeline is built only if the test environment and managed import session goes well; otherwise the manual managed import is the hands-on evidence and the pipeline is written up as a design | Most of the dev → test learning comes from the test environment and managed import; a pipeline automates those same steps |
+| DEC-46 | Five environment variables (the SharePoint site and the four lists) are kept in the solution, but the four Get flows stay pointed at the site directly and are repointed by hand after each import. Revisit if the designer adds support | The agent flow designer offers no way to use environment variables in SharePoint steps: typed expressions were rejected and the dynamic content picker does not list them. Decided 4 Nov 2026 |
+| DEC-47 | Enforced validation is written up as a design, not built: one "Create meal plan" workflow (a copy of Validate plan totals with the four Get items steps and an AI node in front, draft and validate in a loop of at most two passes) becomes the agent's only tool and returns the plan with the flow's own result | AR-4 showed prompt rules cannot guarantee the tool call or an honest report. This Copilot Studio layout has no Topics or Prompt tool, the agent flow designer proved fragile (DEC-46), and nothing later depends on agent-run accuracy (golden reruns test the flow). Decided 5 Nov 2026 |
+| DEC-48 | The agent's model is switched from GPT-5 Chat to GPT-6 Astra from 5 Nov; every agent run records the model it ran on | On prompt v9, GPT-6 Astra reported the flow's result honestly in 3 of 3 runs (AR-5 to AR-7, including an honest FAIL by 0.3 g of protein); GPT-5 Chat did so in 4 of 7 and fabricated a PASS twice (AR-4, AR-8). Small sample; earlier results stay recorded with their model. Decided 5 Nov 2026 |
+| DEC-49 | The test environment is a second Developer environment ("Meal Planner Test", Australia, Dataverse, no security group), not a Sandbox. Reference data (the Food Item rows) is loaded into it separately from the solution, by CSV import | A Sandbox needs at least 1 GB of tenant Dataverse capacity, which the trial tenant does not have; Developer environments come with the Power Apps Developer Plan. No security group because the tenant has a single user; in production it would be restricted to a group. Solutions carry table structure but not rows. Decided 10 Nov 2026 |
+| DEC-50 | The dietitian guidance is retrieved from an Azure AI Search vector index ("guidance": PDF in a private Blob container, chunked and embedded with text-embedding-3-small in a Foundry project) through the Azure AI Search connector action "Search vectors with natural language", added as the tool "Search dietitian guidance" (vector field text_vector, k = 3). The CollabHome SharePoint knowledge source is removed. Only the read action is added; keys (storage, embedding, search admin) are used for now | The SharePoint knowledge search kept failing (the agent could not retrieve the PDF). This Copilot Studio layout does not offer Azure AI Search in the Knowledge picker, but the connector works as a tool. Copilot Studio needs an integrated-vectorization index, so a keyword index was not enough. Read-only action = least privilege. Keys are acceptable in a single-user dev tenant; production would use managed identity and Key Vault. Decided 12 Nov 2026 |
 
 ## Workflow reference
 
@@ -139,6 +144,15 @@ What happened during the build, including issues and how they were diagnosed.
 | 1 Oct | Built the Get no-mix rules workflow; the agent showed only 14 of 36 rules | Run history showed all 36 rows sent but too large for the agent. Added a Status filter and a Select step; the designer kept wrapping Select in a loop and saving expressions as plain text, fixed by typing From and map values as @ expressions with internal column names (field\_1 to field\_4). The agent now lists all 23 active rules correctly |
 | 1 Oct | Built the Get dietary targets workflow | Agent listed all eight targets correctly, including leafy greens at 400 g per bag. Interpretation rules were not applied (bitter greens still "a few times" instead of 4; vegetables "raw or cooked not specified" instead of raw), which supports building the interpretation rules flow |
 | 1 Oct | Built the Get interpretation rules workflow | Agent listed all twelve interpretation rules correctly, including INT-01 (bitter greens at least 4 times a week) and INT-04 (raw cups) |
+| 2 Nov | Agent, five flows and the Food Item table moved into a custom solution ("Meal Planner", own publisher) and exported | Solution 1.0.0.3; actions in Validate plan totals renamed for readability |
+| 4 Nov | Five environment variables created; tried to use them in Get pantry's SharePoint step | Typed expression rejected and the variables not offered in dynamic content; the save created two "Untitled workflow" drafts. Site restored and the published flow unchanged (DEC-46) |
+| 5 Nov | Enforced-validation topic attempted | No Topics or Prompt tool in this layout; written up as a design (DEC-47) |
+| 5 Nov | Agent runs AR-5 to AR-8 compare GPT-5 Chat and GPT-6 Astra on prompt v9 | Astra honest 3 of 3; GPT-5 Chat fabricated a PASS again (AR-8: reported PASS, recomputed FAIL with 11 issues). Model switched (DEC-48). All runs said the guidance PDF could not be retrieved, and that a passing protein check is not visible (the flow reports protein only in `issues` on a FAIL) |
+| 5 Nov | Azure subscription confirmed in the same tenant; resource group `rg-mealplanner-dev` (Australia East) | Ready for Blob Storage and AI Search |
+| 9–10 Nov | Published to Microsoft Teams with Authenticate with Microsoft (Entra ID) | Agent answers meal-plan requests in Teams |
+| 10 Nov | Managed solution 1.0.0.3 imported into the test environment (DEC-49) | Import succeeded (3 connections reused, 5 variables set); 23 Food Item rows loaded by CSV. Designer Test on a managed flow is blocked ("You don't have permission to install this flow"), so tested through the agent: GS-06 PASS with totals identical to dev; AR-10 an honest FAIL (Day 3 protein 81.9 g). Agent shows "Read-only" in test. GPT-6 Astra now 5 of 5 honest |
+| 12 Nov | Storage account, PDF in Blob, Azure AI Search service `srch-mealplanner-1125` (Free tier), integrated-vectorization index `guidance`, connector tool added (DEC-50) | Test question on bitter greens answered with the PDF's wording; the "could not retrieve the PDF" error is fixed. Dev agent published; solution 1.0.0.4 exported |
+| 7 Dec | Trial tenant ended before the remaining Phase B and C sessions | Not done: Prompt Shields, DLP policy, dev → test pipeline, 1.0.0.4 upgrade to test, golden set rerun, daily protein totals in the flow output, managed identity. Unmanaged 1.0.0.4 exported for the repository; Azure resource group to be deleted |
 
 ## Prompt versions
 
@@ -154,7 +168,7 @@ Each version of the agent instructions and what changed.
 | v6 | 2 Oct | Plan data JSON block at the end of every plan (day, meal, ingredient, grams, food group) for the validation flow |
 | v7 | 9 Oct | Self-check replaced by the "Validate plan totals" tool, with one retry on FAIL; no PASS/FAIL without a tool result |
 | v8 | 10 Oct | Validation steps ordered (draft plan → call tool → reply); input must be the full {"plan":[...]} object |
-| v9 | 14 Oct | One specific food per row (no "or"); lookup notes shown in the reply; firmer retry rule with the number of validation calls shown; planning rules match the flow's checks |
+| v9 | 14 Oct | One specific food per row (no "or"); lookup notes shown in the reply; firmer retry rule with the number of validation calls shown; planning rules match the flow's checks. Still the active prompt at project close; from 5 Nov it runs on GPT-6 Astra (DEC-48) |
 
 Test results for every prompt version and scenario are kept in the repository's `docs/test-results.md`.
 
@@ -162,7 +176,10 @@ Test results for every prompt version and scenario are kept in the repository's 
 
 - [ ] Later improvement: a "last confirmed" date for the pantry, so an unchanged but checked pantry is not flagged as stale
 - [ ] Fix counting and classification errors from the v4 tests (cases 1, 3 and 4): fruit and bitter greens missing or not flagged; spinach treated as a bitter green; spinach counted towards vegetables; fats counted in teaspoons; meals under 20 g protein counted as a protein source; raw rice labelled as cooked
-- [ ] Phase 2 (ALM): move the SharePoint site address and list names into environment variables, so the solution can be exported without personal details and imported elsewhere
+- [x] Phase 2 (ALM): move the SharePoint site address and list names into environment variables. Partly done: the variables exist and are set on import, but the flows still hold the site address directly (DEC-46)
+- [ ] Return each day's protein total from Validate plan totals, so a PASS shows protein was checked
+- [ ] Build the enforced-validation workflow (DEC-47 design)
+- [ ] Replace keys with managed identity and Key Vault (DEC-50)
 
 ## Appendix: prompt text
 
